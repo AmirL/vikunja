@@ -107,6 +107,28 @@ func TestTaskBucket_Update(t *testing.T) {
 		require.Len(t, dispatched, 1)
 		assert.Equal(t, int64(1), dispatched[0].(*TaskUpdatedEvent).Task.ID)
 	})
+	t.Run("moving a task to another bucket updates the task's updated timestamp", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		before := time.Now().Add(-time.Second)
+		tb := &TaskBucket{
+			TaskID:        4, // In bucket 2, last updated 2018-12-01
+			BucketID:      1,
+			ProjectViewID: 4,
+			ProjectID:     1,
+		}
+		err := tb.Update(s, u)
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+
+		task := &Task{ID: 4}
+		has, err := s.Get(task)
+		require.NoError(t, err)
+		require.True(t, has)
+		assert.True(t, task.Updated.After(before), "updated is %s, want after %s", task.Updated, before)
+	})
 	t.Run("bucket on other project view", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
