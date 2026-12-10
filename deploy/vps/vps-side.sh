@@ -5,7 +5,7 @@ set -u
 version=$1
 dir=$(mktemp -d /root/vikunja-build.XXXX)
 tar -xzf /root/vikunja-src.tgz -C "$dir"
-docker build -f "$dir/deploy/vps/Dockerfile" --build-arg RELEASE_VERSION="$version" -t "vikunja-custom:$version" "$dir" &
+docker build -f "$dir/Dockerfile.vps" --build-arg RELEASE_VERSION="$version" -t "vikunja-custom:$version" "$dir" &
 build=$!
 while kill -0 "$build" 2>/dev/null; do
   free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
