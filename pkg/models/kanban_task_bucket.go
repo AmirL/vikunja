@@ -231,6 +231,13 @@ func updateTaskBucket(s *xorm.Session, a web.Auth, b *TaskBucket) (err error) {
 			return
 		}
 		bucket.Count++
+
+		// A move is a change to the task: without this, clients that sync by
+		// "updated since" never see a task that only changed its bucket.
+		err = updateTaskLastUpdated(s, task)
+		if err != nil {
+			return
+		}
 	}
 
 	b.Task = task
