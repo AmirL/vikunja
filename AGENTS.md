@@ -17,6 +17,14 @@ Lint before committing: `mage lint:fix` for backend changes, `cd frontend && pnp
 - Conventional Commits.
 - Raw SQL and migrations must run on the minimum DB versions in [Supported databases](.agents/docs/databases.md). Raising a minimum means updating that doc and flagging it as breaking.
 
+## Deploying this fork to the VPS
+
+The VPS (`ssh vps`) runs a locally built image: `image: vikunja-custom:main-<sha>` with `pull_policy: never` in `/root/vikunja/docker-compose.yml`. GitHub Actions are disabled on the fork, so `deploy-image.yml` never runs and GHCR holds no new image.
+
+Build only with `deploy/vps/build.sh [commit]` from the Mac (run it in the background, it takes about five minutes). The root `Dockerfile` pulls xgo and fills the VPS disk, and a full disk takes Postgres, Redis and MinIO down with it. `go mod download` inside `docker build` on the VPS breaks on proxy.golang.org, so the script vendors the modules on the Mac first.
+
+Switching the VPS to the new image is a deploy and needs Amir's approval: back up the compose file with a dated name (`docker-compose.yml.bak-YYYYMMDD`), change the `image:` line, `docker compose up -d` in `/root/vikunja`, then check that `curl -s http://127.0.0.1:3456/api/v1/info` reports the new version. Rollback is the backup copied back plus `docker compose up -d`.
+
 ## Skills
 
 Invoke with the `Skill` tool before writing code in these areas:
