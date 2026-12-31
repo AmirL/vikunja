@@ -16,6 +16,8 @@ git -C "$repo" archive "$commit" | tar -x -C "$work/src"
 (cd "$work/src" && go mod vendor)
 cp "$here/Dockerfile" "$work/src/Dockerfile.vps"
 tar -czf "$work/src.tgz" -C "$work/src" .
-scp -q "$work/src.tgz" vps:/root/vikunja-src.tgz
-ssh vps bash -s -- "$version" < "$here/vps-side.sh"
+# One connection for both steps, so root login asks for one Duo push. VPS_SOCKET reuses an open one.
+ssh_opts=(-o ControlMaster=auto -o "ControlPath=${VPS_SOCKET:-$work/ssh}" -o ControlPersist=60)
+scp -q "${ssh_opts[@]}" "$work/src.tgz" vps-root:/root/vikunja-src.tgz
+ssh "${ssh_opts[@]}" vps-root bash -s -- "$version" < "$here/vps-side.sh"
 echo "built vikunja-custom:$version"

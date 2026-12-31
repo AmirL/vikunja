@@ -10,11 +10,10 @@
 		}"
 		:style="{'background-color': color ?? undefined}"
 		:data-task-id="task.id"
-		:data-project-id="task.project_id"
 		:data-is-overdue="isOverdue || undefined"
 		@click.exact="openTaskDetail()"
-		@click.ctrl="() => toggleTaskDone(task)"
-		@click.meta="() => toggleTaskDone(task)"
+		@click.ctrl.prevent="toggleTaskDone()"
+		@click.meta.prevent="toggleTaskDone()"
 	>
 		<img
 			v-if="coverImageBlobUrl"
@@ -62,8 +61,6 @@
 					class="kanban-card__title-link"
 					draggable="false"
 					@click.exact.prevent.stop="openTaskDetail()"
-					@click.ctrl.stop
-					@click.meta.stop
 				>
 					{{ task.title }}
 				</RouterLink>
@@ -103,7 +100,7 @@
 					<Icon icon="align-left" />
 				</span>
 				<span
-					v-if="task.repeat_after > 0"
+					v-if="isRecurringTask(task)"
 					class="icon"
 				>
 					<Icon icon="history" />
@@ -121,6 +118,17 @@
 					:task="task"
 					class="checklist"
 				/>
+				<span
+					v-if="showUpdated"
+					v-tooltip="{content: updatedTooltip, popperClass: 'is-multiline'}"
+					class="updated"
+				>
+					<Icon :icon="['far', 'clock']" />
+					<span class="is-sr-only">{{ updatedLabel }}</span>
+					<time :datetime="formatISO(task.updated)">
+						{{ formatDateSince(task.updated) }}
+					</time>
+				</span>
 			</div>
 		</div>
 	</div>
@@ -129,6 +137,7 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
 import {useRouter} from 'vue-router'
+import {useI18n} from 'vue-i18n'
 
 import {useGlobalNow} from '@/composables/useGlobalNow'
 
@@ -140,22 +149,23 @@ import Labels from '@/components/tasks/partials/Labels.vue'
 import ChecklistSummary from './ChecklistSummary.vue'
 import CommentCount from './CommentCount.vue'
 
-import {getHexColor, getTaskIdentifier} from '@/helpers/task'
+import {getHexColor, getTaskIdentifier, isRecurringTask} from '@/helpers/task'
+import {getDisplayName} from '@/helpers/user'
 import type {Task as ITask} from '@/client/generated'
 import type {TaskResponse} from '@/client/queries/tasks'
 import {canPreviewImage} from '@/helpers/attachmentPreview'
 import {fetchAttachmentUrl, releaseAttachmentUrl} from '@/helpers/attachments'
 import {ApiError} from '@/client/problem'
 
-import {formatDateLong, formatDisplayDate, formatISO} from '@/helpers/time/formatDate'
+import {formatDateLong, formatDateSince, formatDisplayDate, formatISO} from '@/helpers/time/formatDate'
 import {colorIsDark} from '@/helpers/color/colorIsDark'
-import {useUpdateTaskMutation} from '@/client/queries/taskMutations'
+import {notifyTaskCompletion} from '@/components/tasks/notifyTaskCompletion'
+import {useTaskCompletion} from '@/composables/useTaskCompletion'
 import AssigneeList from '@/components/tasks/partials/AssigneeList.vue'
-import {playPopSound} from '@/helpers/playPop'
 import {isEditorContentEmpty} from '@/helpers/editorContentEmpty'
 import {useProjects} from '@/composables/useProjects'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
-import {TASK_REPEAT_MODES} from '@/types/IRepeatMode'
+import {useAuthStore} from '@/stores/auth'
 
 const props = defineProps<{
 	task: TaskResponse,
@@ -167,9 +177,9 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const updateTask = useUpdateTaskMutation()
-
-const loadingInternal = ref(false)
+const {t} = useI18n({useScope: 'global'})
+const authStore = useAuthStore()
+const {setDone, isPending: loadingInternal} = useTaskCompletion()
 const showLoading = useDelayedLoading(loadingInternal)
 
 const color = computed(() => getHexColor(props.task.hex_color))
@@ -195,28 +205,27 @@ const isOverdue = computed(() => (
 	new Date(props.task.due_date ?? 0).getTime() <= now.value.getTime()
 ))
 
-async function toggleTaskDone(task: TaskResponse) {
-	const isRecurringTask = task.repeat_after > 0 || task.repeat_mode === TASK_REPEAT_MODES.REPEAT_MODE_MONTH
-	const wasBeingMarkedDone = !task.done
-	
-	loadingInternal.value = true
-	try {
-		const updatedTask = await updateTask.mutateAsync({
-			...task,
-			done: !task.done,
-		})
+const showUpdated = computed(() => authStore.settings.frontend_settings.show_kanban_card_updated)
 
-		if (updatedTask.done) {
-			playPopSound()
-		}
-		
-		// Emit event if this was a recurring task being marked as done
-		if (isRecurringTask && wasBeingMarkedDone && updatedTask.done) {
-			emit('taskCompletedRecurring', updatedTask)
-		}
-	} finally {
-		loadingInternal.value = false
+// The server sets updated to created on creation, so equal values mean the task was never changed.
+const wasUpdated = computed(() => +new Date(props.task.created ?? 0) !== +new Date(props.task.updated ?? 0))
+
+const updatedLabel = computed(() => t(wasUpdated.value ? 'task.attributes.updated' : 'task.attributes.created'))
+
+const updatedTooltip = computed(() => {
+	const created = t('task.detail.created', [formatDateLong(props.task.created), getDisplayName(props.task.created_by)])
+	if (!wasUpdated.value) {
+		return created
 	}
+	return `${t('task.detail.updated', [formatDateLong(props.task.updated)])}\n${created}`
+})
+
+async function toggleTaskDone() {
+	const result = await setDone(props.task, !props.task.done)
+	if (!result) return
+	notifyTaskCompletion(result, updated => {
+		if (isRecurringTask(updated)) emit('taskCompletedRecurring', updated)
+	})
 }
 
 function openTaskDetail() {
@@ -401,6 +410,15 @@ $task-background: var(--white);
 		}
 	}
 
+	.updated {
+		display: flex;
+		align-items: center;
+		gap: .25rem;
+		padding: 0 .25rem;
+		font-size: .75rem;
+		color: var(--grey-500);
+	}
+
 	.footer .icon,
 	.due-date,
 	.priority-label {
@@ -434,7 +452,7 @@ $task-background: var(--white);
 		}
 
 		// beat component-level color: var(--grey-500) so secondary text tracks the guaranteed main text color
-		.task-id, .project-title {
+		.task-id, .project-title, .updated {
 			color: inherit;
 		}
 
@@ -460,7 +478,7 @@ $task-background: var(--white);
 		}
 
 		// beat component-level color: var(--grey-500) so secondary text tracks the guaranteed main text color
-		.task-id, .project-title {
+		.task-id, .project-title, .updated {
 			color: inherit;
 		}
 

@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
@@ -74,6 +75,7 @@ const (
 	ServiceEnablePublicTeams              Key = `service.enablepublicteams`
 	ServiceBcryptRounds                   Key = `service.bcryptrounds`
 	ServiceEnableOpenIDTeamUserOnlySearch Key = `service.enableopenidteamusersearch`
+	ServiceRestrictSearchToExternalTeams  Key = `service.restrictsearchtoexternalteams`
 	ServiceIPExtractionMethod             Key = `service.ipextractionmethod`
 	ServiceTrustedProxies                 Key = `service.trustedproxies`
 
@@ -137,6 +139,7 @@ const (
 	MailerQueuelength   Key = `mailer.queuelength`
 	MailerQueueTimeout  Key = `mailer.queuetimeout`
 	MailerForceSSL      Key = `mailer.forcessl`
+	MailerForceStartTLS Key = `mailer.forcestarttls`
 
 	RedisEnabled  Key = `redis.enabled`
 	RedisHost     Key = `redis.host`
@@ -194,6 +197,7 @@ const (
 	MigrationClaimTimeout              Key = `migration.claimtimeout`
 	MigrationMaxCSVRows                Key = `migration.maxcsvrows`
 	MigrationMaxItems                  Key = `migration.maxitems`
+	MigrationMaxUserStorage            Key = `migration.maxuserstorage`
 	MigrationVikunjaFileMaxSize        Key = `migration.vikunjafile.maxsize`
 	MigrationVikunjaFileMaxFiles       Key = `migration.vikunjafile.maxfiles`
 	MigrationVikunjaFileMaxUserStorage Key = `migration.vikunjafile.maxuserstorage`
@@ -406,6 +410,7 @@ func initDefaultConfig() {
 	ServiceEnablePublicTeams.setDefault(false)
 	ServiceBcryptRounds.setDefault(11)
 	ServiceEnableOpenIDTeamUserOnlySearch.setDefault(false)
+	ServiceRestrictSearchToExternalTeams.setDefault(false)
 	ServiceIPExtractionMethod.setDefault("direct")
 	ServiceTrustedProxies.setDefault("")
 
@@ -458,6 +463,7 @@ func initDefaultConfig() {
 	MailerQueuelength.setDefault(100)
 	MailerQueueTimeout.setDefault(30)
 	MailerForceSSL.setDefault(false)
+	MailerForceStartTLS.setDefault(false)
 	MailerAuthType.setDefault("plain")
 	// Redis
 	RedisEnabled.setDefault(false)
@@ -511,9 +517,9 @@ func initDefaultConfig() {
 	MigrationClaimTimeout.setDefault("5m")
 	MigrationMaxCSVRows.setDefault(100000)
 	MigrationMaxItems.setDefault(100000)
+	MigrationMaxUserStorage.setDefault("1GB")
 	MigrationVikunjaFileMaxSize.setDefault("256MB")
 	MigrationVikunjaFileMaxFiles.setDefault(10000)
-	MigrationVikunjaFileMaxUserStorage.setDefault("1GB")
 	// Avatar
 	AvatarGravaterExpiration.setDefault(3600)
 	AvatarGravatarBaseURL.setDefault("https://www.gravatar.com")
@@ -529,7 +535,7 @@ func initDefaultConfig() {
 	// Settings
 	DefaultSettingsAvatarProvider.setDefault("initials")
 	DefaultSettingsOverdueTaskRemindersEnabled.setDefault(true)
-	DefaultSettingsOverdueTaskRemindersTime.setDefault("9:00")
+	DefaultSettingsOverdueTaskRemindersTime.setDefault("09:00")
 	// Webhook
 	WebhooksEnabled.setDefault(true)
 	WebhooksTimeoutSeconds.setDefault(30)
@@ -564,6 +570,14 @@ func migrateDeprecatedWebhookKeys() {
 	if proxyPassword := WebhooksProxyPassword.GetString(); proxyPassword != "" && OutgoingRequestsProxyPassword.GetString() == "" {
 		log.Warningf("Config key %q is deprecated and will be removed in a future release. Please use %q instead.", WebhooksProxyPassword, OutgoingRequestsProxyPassword)
 		OutgoingRequestsProxyPassword.Set(proxyPassword)
+	}
+}
+
+func migrateDeprecatedMigrationKeys() {
+	// The new key has a default, so only InConfig tells whether it was set.
+	if maxUserStorage := MigrationVikunjaFileMaxUserStorage.GetString(); maxUserStorage != "" && !viper.InConfig(string(MigrationMaxUserStorage)) {
+		log.Warningf("Config key %q is deprecated and will be removed in a future release. Please use %q instead.", MigrationVikunjaFileMaxUserStorage, MigrationMaxUserStorage)
+		MigrationMaxUserStorage.Set(maxUserStorage)
 	}
 }
 
@@ -849,6 +863,7 @@ func InitConfig() {
 	}
 
 	migrateDeprecatedWebhookKeys()
+	migrateDeprecatedMigrationKeys()
 	warnDeprecatedLegalKeys()
 
 	generateServiceSecretIfEmpty()
@@ -914,6 +929,11 @@ func InitConfig() {
 		DefaultSettingsTimezone.Set(ServiceTimeZone.GetString())
 	}
 
+	// Older sample configs shipped "9:00"; the frontend's time input needs HH:MM.
+	if t, err := time.Parse("15:04", DefaultSettingsOverdueTaskRemindersTime.GetString()); err == nil {
+		DefaultSettingsOverdueTaskRemindersTime.Set(t.Format("15:04"))
+	}
+
 	publicURL := strings.TrimSuffix(ServicePublicURL.GetString(), "/")
 	CorsOrigins.Set(append(CorsOrigins.GetStringSlice(), publicURL))
 
@@ -939,13 +959,29 @@ func SetMaxFileSizeMBytesFromString(size string) error {
 		return err
 	}
 
-	maxFileSizeInBytes = uint64(maxSize.MBytes())
+	if maxSize == 0 {
+		log.Warningf("files.maxsize is zero, using the default of 20 MiB")
+	}
+	maxFileSizeInBytes = maxSize.Bytes()
 	return nil
 }
 
+// GetMaxFileSizeInMBytes is retained for plugins.
 func GetMaxFileSizeInMBytes() uint64 {
+	return (GetMaxFileSizeInBytes() + uint64(datasize.MB) - 1) / uint64(datasize.MB)
+}
+
+func GetMaxFileSizeInBytes() uint64 {
 	if maxFileSizeInBytes == 0 {
-		return 20
+		return 20 << 20
 	}
 	return maxFileSizeInBytes
+}
+
+// Signed readers need one extra byte to detect oversized input.
+func MaxFileReadSize() int64 { return int64(min(GetMaxFileSizeInBytes(), math.MaxInt64-1)) }
+
+func MaxUploadBodyBytes() int64 {
+	const overhead = 2 << 20
+	return min(MaxFileReadSize(), math.MaxInt64-overhead) + overhead
 }

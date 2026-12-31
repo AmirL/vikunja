@@ -18,6 +18,7 @@ package models
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -944,6 +945,9 @@ func TestHardDeleteTask(t *testing.T) {
 	s := db.NewSession()
 	defer s.Close()
 
+	unique := &TaskAttachment{TaskID: 1}
+	require.NoError(t, unique.NewAttachment(s, strings.NewReader("unique"), "unique.txt", 6, &user.User{ID: 1}))
+
 	// Add the child rows task 1 doesn't have in the fixtures so the sweep covers
 	// every related table
 	_, err := s.Insert(&TaskAssginee{TaskID: 1, UserID: 2})
@@ -968,11 +972,13 @@ func TestHardDeleteTask(t *testing.T) {
 		ProjectID: 1,
 	})
 	require.NoError(t, err)
-	_, err = files.FileStat(&files.File{ID: 1})
+	_, err = files.FileStat(unique.File)
 	require.NoError(t, err, "blob must survive until commit")
 	require.NoError(t, s.Commit())
 	events.DispatchPending(t.Context(), s)
 	_, err = files.FileStat(&files.File{ID: 1})
+	require.NoError(t, err, "task 34 still uses this file")
+	_, err = files.FileStat(unique.File)
 	require.Error(t, err)
 
 	db.AssertMissing(t, "tasks", map[string]interface{}{"id": 1})
@@ -995,8 +1001,8 @@ func TestHardDeleteTask(t *testing.T) {
 	db.AssertMissing(t, "task_index_aliases", map[string]interface{}{"task_id": 1})
 	db.AssertMissing(t, "reactions", map[string]interface{}{"entity_id": 1, "entity_kind": ReactionKindTask})
 	db.AssertMissing(t, "reactions", map[string]interface{}{"entity_id": 1, "entity_kind": ReactionKindComment})
-	// The attachment files are gone too
-	db.AssertMissing(t, "files", map[string]interface{}{"id": 1})
+	db.AssertMissing(t, "files", map[string]interface{}{"id": unique.FileID})
+	db.AssertExists(t, "files", map[string]interface{}{"id": 1}, false)
 	db.AssertMissing(t, "time_entries", map[string]interface{}{"task_id": 1})
 	db.AssertExists(t, "time_entries", map[string]interface{}{
 		"id":         1,
@@ -1016,6 +1022,8 @@ func TestHardDeleteTask_RollbackKeepsAttachmentBlobs(t *testing.T) {
 	s := db.NewSession()
 	defer s.Close()
 
+	_, err := s.Where("task_id = ?", 34).Delete(&TaskAttachment{})
+	require.NoError(t, err)
 	require.NoError(t, hardDeleteTask(s, &Task{
 		ID:        1,
 		ProjectID: 1,
@@ -1024,7 +1032,7 @@ func TestHardDeleteTask_RollbackKeepsAttachmentBlobs(t *testing.T) {
 	events.CleanupPending(s)
 
 	db.AssertExists(t, "files", map[string]interface{}{"id": 1}, false)
-	_, err := files.FileStat(&files.File{ID: 1})
+	_, err = files.FileStat(&files.File{ID: 1})
 	require.NoError(t, err)
 }
 
@@ -1035,7 +1043,7 @@ func TestUpdateTasksHelper(t *testing.T) {
 
 	u := &user.User{ID: 1}
 	updates := &Task{Title: "helper"}
-	updated, err := updateTasks(s, u, updates, []int64{10}, []string{"title"})
+	updated, err := updateTasks(s, u, updates, []int64{10}, []string{"title"}, nil, false)
 	require.NoError(t, err)
 	require.Len(t, updated, 1)
 	assert.Equal(t, "helper", updated[0].Title)
@@ -1727,12 +1735,56 @@ func Test_getTaskIndexFromSearchString(t *testing.T) {
 			args:      args{s: "Task #aaaaa"},
 			wantIndex: 0,
 		},
+		{
+			name:      "plain number",
+			args:      args{s: "12"},
+			wantIndex: 12,
+		},
+		{
+			name:      "number in text",
+			args:      args{s: "Task 12"},
+			wantIndex: 0,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if gotIndex := getTaskIndexFromSearchString(tt.args.s); gotIndex != tt.wantIndex {
 				t.Errorf("getTaskIndexFromSearchString() = %v, want %v", gotIndex, tt.wantIndex)
 			}
+		})
+	}
+}
+
+func Test_getTaskIDFromSearchString(t *testing.T) {
+	tests := []struct {
+		name   string
+		search string
+		wantID int64
+	}{
+		{
+			name:   "plain number",
+			search: "2620",
+			wantID: 2620,
+		},
+		{
+			name:   "index notation is not an id",
+			search: "#2620",
+			wantID: 0,
+		},
+		{
+			name:   "number in text",
+			search: "Task 2620",
+			wantID: 0,
+		},
+		{
+			name:   "no number",
+			search: "Task",
+			wantID: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantID, getTaskIDFromSearchString(tt.search))
 		})
 	}
 }

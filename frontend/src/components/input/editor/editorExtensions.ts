@@ -8,6 +8,7 @@ import {marked} from 'marked'
 
 import Link from '@tiptap/extension-link'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
+import {VueNodeViewRenderer} from '@tiptap/vue-3'
 import {Table, TableRow, TableCell, TableHeader} from '@tiptap/extension-table'
 import Typography from '@tiptap/extension-typography'
 import Image from '@tiptap/extension-image'
@@ -26,7 +27,9 @@ import {TaskLink, LINK_HTML_ATTRIBUTES} from './taskLink'
 import {createClipboardParser, fillRequiredContent, repairSliceContent} from './contentRepair'
 import {htmlHasFormatting} from './clipboardHtml'
 import {parseSpan, tableLimitedElementFromString} from './tableBudget'
+import {PreviewWebLinks} from './previewWebLinks'
 import {serializeClipboardText} from './clipboardText'
+import CodeBlockView from './CodeBlockView.vue'
 
 import Commands from './commands'
 import suggestionSetup from './suggestion'
@@ -37,8 +40,10 @@ import {common, createLowlight} from 'lowlight'
 import type {UploadCallback} from './types'
 import type {Task as ITask} from '@/client/generated'
 import type {TaskAttachment as IAttachment} from '@/client/generated'
-import {fetchAttachmentUrl, releaseAttachmentUrl} from '@/helpers/attachments'
+import {fetchAttachmentImageUrl, releaseAttachmentUrl} from '@/helpers/attachments'
 import {getApiRootUrl} from '@/helpers/apiUrl'
+
+const lowlight = createLowlight(common)
 
 type ImageNodeKey = `${ITask['id']}-${IAttachment['id']}`
 
@@ -139,6 +144,16 @@ const CustomTableCell = TableCell.extend({
 
 // prevent links from extending after space
 const NonInclusiveLink = Link.extend({
+	addAttributes() {
+		return {
+			...this.parent?.(),
+			rel: {
+				default: LINK_HTML_ATTRIBUTES.rel,
+				parseHTML: () => LINK_HTML_ATTRIBUTES.rel,
+				renderHTML: () => ({rel: LINK_HTML_ATTRIBUTES.rel}),
+			},
+		}
+	},
 	inclusive() {
 		return false
 	},
@@ -168,13 +183,14 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 	// One url per image node, reused across re-renders and released with the editor that handed it out.
 	const imageUrls = new Map<ImageNodeKey, string>()
 
-	async function resolveImageUrl(nodeKey: ImageNodeKey, taskId: number, attachmentId: number): Promise<string> {
+	async function resolveImageUrl(nodeKey: ImageNodeKey, taskId: number, attachmentId: number): Promise<string | null> {
 		const cached = imageUrls.get(nodeKey)
 		if (cached !== undefined) {
 			return cached
 		}
 
-		const url = await fetchAttachmentUrl({task_id: taskId, id: attachmentId})
+		const url = await fetchAttachmentImageUrl({task_id: taskId, id: attachmentId})
+		if (!url) return null
 		const won = imageUrls.get(nodeKey)
 		if (won !== undefined) {
 			releaseAttachmentUrl(url)
@@ -229,7 +245,8 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 					if (!img || !(img instanceof HTMLImageElement)) return
 
 					try {
-						img.src = await resolveImageUrl(nodeKey, taskId, attachmentId)
+						const url = await resolveImageUrl(nodeKey, taskId, attachmentId)
+						if (url) img.src = url
 					} catch {
 						// leave the placeholder src in place
 					}
@@ -329,7 +346,11 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 		BlockquoteWithCommentId,
 
 		CodeBlockLowlight.configure({
-			lowlight: createLowlight(common),
+			lowlight,
+		}).extend({
+			addNodeView() {
+				return VueNodeViewRenderer(CodeBlockView)
+			},
 		}),
 		HardBreak.extend({
 			addKeyboardShortcuts() {
@@ -360,6 +381,7 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 		Underline,
 		NonInclusiveLink.configure({
 			openOnClick: false,
+			markdownLinks: true,
 			validate: (href) => (new RegExp(
 				`^(https?|${additionalLinkProtocols.join('|')}):\\/\\/`,
 				'i',
@@ -368,6 +390,7 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 			HTMLAttributes: LINK_HTML_ATTRIBUTES,
 		}),
 		TaskLink,
+		PreviewWebLinks,
 		Table.configure({
 			resizable: true,
 		}),

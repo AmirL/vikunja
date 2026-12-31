@@ -122,6 +122,9 @@ const (
 	ActionTaskCommentDeleted    = "task.comment.deleted"
 	ActionTaskAttachmentCreated = "task.attachment.created"
 	ActionTaskAttachmentDeleted = "task.attachment.deleted"
+	ActionTaskReferenceCreated  = "task.reference.created"
+	ActionTaskReferenceUpdated  = "task.reference.updated"
+	ActionTaskReferenceDeleted  = "task.reference.deleted"
 	ActionTaskRelationCreated   = "task.relation.created"
 	ActionTaskRelationDeleted   = "task.relation.deleted"
 
@@ -147,6 +150,7 @@ const (
 	ActionAdminUserPasswordSet       = "admin.user.password.set"        // #nosec G101 -- action identifier, not a credential
 	ActionAdminUserPasswordResetSent = "admin.user.password_reset.sent" // #nosec G101
 	ActionAdminUserDeleted           = "admin.user.deleted"
+	ActionAdminUserSettingsUpdated   = "admin.user.settings.updated"
 	ActionAdminProjectOwnerChanged   = "admin.project.owner.changed"
 	ActionAdminUsersListed           = "admin.users.listed"
 	ActionAdminAccessDenied          = "admin.access.denied"

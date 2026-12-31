@@ -37,7 +37,7 @@ func TestTOTPPasscodeCannotBeReused(t *testing.T) {
 
 	// Generate a valid TOTP passcode for user10's secret from the fixture
 	// user10 has TOTP enabled with this secret in pkg/db/fixtures/totp.yml
-	secret := "JBSWY3DPEHPK3PXP" //nolint:gosec
+	secret := "JBSWY3DPEHPK3PXP" //nolint:gosec // fixture secret, not a real credential
 	passcode, err := totp.GenerateCode(secret, time.Now())
 	require.NoError(t, err)
 
@@ -64,7 +64,7 @@ func TestTOTPPasscodeWhitespaceVariantsCannotBeReused(t *testing.T) {
 	s := db.NewSession()
 	defer s.Close()
 
-	secret := "JBSWY3DPEHPK3PXP" //nolint:gosec
+	secret := "JBSWY3DPEHPK3PXP" //nolint:gosec // fixture secret, not a real credential
 	// Previous window: still valid, but not consumed by TestTOTPPasscodeCannotBeReused.
 	passcode, err := totp.GenerateCode(secret, time.Now().Add(-30*time.Second))
 	require.NoError(t, err)
@@ -202,4 +202,26 @@ func TestEnableTOTPRequiresPassword(t *testing.T) {
 	enabled, err := TOTPEnabledForUser(s, u)
 	require.NoError(t, err)
 	assert.True(t, enabled)
+}
+
+func TestTOTPPasswordChange(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	for _, id := range []int64{1, 10} {
+		u, err := GetUserByID(s, id)
+		require.NoError(t, err)
+		require.NoError(t, UpdateUserPassword(s, u, "new-password"))
+		row, err := GetTOTPForUser(s, u)
+		if id == 1 {
+			require.ErrorAs(t, err, &ErrTOTPNotEnabled{})
+			continue
+		}
+		require.NoError(t, err)
+		require.True(t, row.Enabled)
+		u, err = GetUserWithEmail(s, &User{ID: id})
+		require.NoError(t, err)
+		_, err = EnrollTOTP(context.Background(), s, u, "new-password")
+		require.ErrorAs(t, err, &ErrTOTPAlreadyEnabled{})
+	}
 }

@@ -19,10 +19,9 @@ vi.mock('@/message', () => message)
 const projects = vi.hoisted(() => ({} as Record<number, unknown>))
 vi.mock('@/composables/useProjects', () => ({useProjects: () => ({projects})}))
 vi.mock('@/composables/useLabels', () => ({useLabels: () => ({filterLabelsByQuery: () => [], isPending: {value: false}, getLabelById: vi.fn()})}))
-vi.mock('vuemoji-picker', () => ({VuemojiPicker: {render: () => null}}))
 vi.mock('vue-i18n', async importOriginal => ({
 	...await importOriginal<typeof import('vue-i18n')>(),
-	useI18n: () => ({t: (key: string) => key}),
+	useI18n: () => ({t: (key: string, named?: Record<string, unknown>) => named ? `${key}:${JSON.stringify(named)}` : key}),
 }))
 
 vi.mock('@/i18n/lang/en.json', () => ({default: {}}))
@@ -35,7 +34,9 @@ import {mapTaskEverywhere} from '@/client/queries/taskCache'
 import {taskKeys} from '@/client/queries/tasks'
 import EditLabels from '@/components/tasks/partials/EditLabels.vue'
 import PercentDoneSelect from '@/components/tasks/partials/PercentDoneSelect.vue'
+import ColorPicker from '@/components/input/ColorPicker.vue'
 import Datepicker from '@/components/input/Datepicker.vue'
+import RelatedTasks from '@/components/tasks/partials/RelatedTasks.vue'
 import TaskDetailView from './TaskDetailView.vue'
 
 enableAutoUnmount(afterEach)
@@ -62,7 +63,7 @@ function dueDatePicker(wrapper: VueWrapper) {
 	return wrapper.findAllComponents(Datepicker)[0]!
 }
 
-async function mountDetail(taskId = 1, visited: RouteLocationRaw[] = [], backdropView?: string) {
+async function mountDetail(taskId = 1, {visited = [], backdropView, stubs = {}}: {visited?: RouteLocationRaw[], backdropView?: string, stubs?: Record<string, unknown>} = {}) {
 	queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -86,7 +87,7 @@ async function mountDetail(taskId = 1, visited: RouteLocationRaw[] = [], backdro
 		global: {
 			plugins: [createPinia(), router, [VueQueryPlugin, {queryClient}]],
 			mocks: {$t: (key: string) => key},
-			stubs: {Icon: true, XButton: true, Modal: true, CustomTransition: {template: '<div><slot/></div>'}},
+			stubs: {Icon: true, XButton: true, Modal: true, TaskPropertyRow: false, ...stubs},
 			directives: {tooltip: () => {}, cy: () => {}, shortcut: () => {}},
 		},
 	})
@@ -115,6 +116,56 @@ describe('TaskDetailView draft', () => {
 		expect(sdk.patchTasksRead).not.toHaveBeenCalled()
 		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-02-02T10:00:00Z'))
 		expect(wrapper.findComponent(EditLabels).props('modelValue')).toEqual([{id: 1, title: 'First'}, {id: 2, title: 'Second'}])
+	})
+
+	it('shows the next monthly occurrence and restores the schedule and checklist on Undo', async () => {
+		const previous = serverTask(1, {
+			repeat_mode: 1,
+			repeat_after: 0,
+			description: '<li data-checked="true">Milk</li>',
+		})
+		const next = {
+			...previous,
+			due_date: '2024-02-01T10:00:00Z',
+			description: '<li data-checked="false">Milk</li>',
+		}
+		sdk.tasksRead.mockResolvedValue({data: previous})
+		sdk.patchTasksRead.mockResolvedValueOnce({data: next}).mockResolvedValueOnce({data: previous})
+		const wrapper = await mountDetail()
+
+		await wrapper.get('.button--mark-done').trigger('click')
+		await flushPromises()
+		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date(next.due_date))
+
+		message.success.mock.lastCall![1][0].callback()
+		await flushPromises()
+		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date(previous.due_date))
+		expect(sdk.patchTasksRead.mock.lastCall![0].body).toContainEqual({
+			op: 'add',
+			path: '/description',
+			value: previous.description,
+		})
+	})
+
+	it('undoes a non-recurring completion on the original task after navigating away', async () => {
+		sdk.patchTasksRead.mockResolvedValueOnce({data: serverTask(1, {done: true})})
+		const wrapper = await mountDetail()
+		await wrapper.get('.button--mark-done').trigger('click')
+		await flushPromises()
+		const undo = message.success.mock.lastCall![1][0]
+		await wrapper.setProps({taskId: 2})
+		await flushPromises()
+
+		undo.callback()
+		await flushPromises()
+		expect(sdk.patchTasksRead.mock.lastCall![0]).toEqual({
+			path: {task: 1},
+			body: [{
+				op: 'add',
+				path: '/done',
+				value: false,
+			}],
+		})
 	})
 
 	it('reseeds the draft when the task id changes', async () => {
@@ -157,7 +208,7 @@ describe('TaskDetailView mark done and go back', () => {
 
 	it('marks the task done and returns to the project list it was opened from', async () => {
 		projects[5] = {id: 5, title: 'Origin'}
-		const wrapper = await mountDetail(1, ['/projects/5', {path: '/tasks/1', state: {back: '/projects/5'}}])
+		const wrapper = await mountDetail(1, {visited: ['/projects/5', {path: '/tasks/1', state: {back: '/projects/5'}}]})
 
 		pressShiftT()
 		await flushPromises()
@@ -165,10 +216,13 @@ describe('TaskDetailView mark done and go back', () => {
 
 		expect(sdk.patchTasksRead).toHaveBeenCalledOnce()
 		expect(sdk.patchTasksRead.mock.calls[0]![0].body).toContainEqual({op: 'add', path: '/done', value: true})
+		const paths = sdk.patchTasksRead.mock.calls[0]![0].body.map((op: {path: string}) => op.path)
+		expect(paths).not.toContain('/title')
+		expect(paths).not.toContain('/description')
 	})
 
 	it('falls back to the task project when opened directly', async () => {
-		const wrapper = await mountDetail(1, ['/tasks/1'])
+		const wrapper = await mountDetail(1, {visited: ['/tasks/1']})
 
 		pressShiftT()
 		await flushPromises()
@@ -178,7 +232,7 @@ describe('TaskDetailView mark done and go back', () => {
 
 	it('stays on the task when saving fails', async () => {
 		sdk.patchTasksRead.mockRejectedValue(new Error('nope'))
-		const wrapper = await mountDetail(1, ['/tasks/1'])
+		const wrapper = await mountDetail(1, {visited: ['/tasks/1']})
 
 		pressShiftT()
 		await flushPromises()
@@ -190,7 +244,7 @@ describe('TaskDetailView mark done and go back', () => {
 
 	it('does nothing for a task that is already done', async () => {
 		sdk.tasksRead.mockImplementation(async ({path}: {path: {task: number}}) => ({data: serverTask(path.task, {done: true})}))
-		const wrapper = await mountDetail(1, ['/tasks/1'])
+		const wrapper = await mountDetail(1, {visited: ['/tasks/1']})
 
 		pressShiftT()
 		await flushPromises()
@@ -224,7 +278,7 @@ describe('TaskDetailView in a trashed project', () => {
 			detail: 'project in trash',
 			details: inTrash,
 		}))
-		const wrapper = await mountDetail(1, ['/tasks/1'], backdropView)
+		const wrapper = await mountDetail(1, {visited: ['/tasks/1'], backdropView})
 
 		expect(message.error).not.toHaveBeenCalled()
 		expect(wrapper.findComponent(ProjectInTrashNotice).props('inTrash')).toEqual(inTrash)
@@ -263,7 +317,7 @@ describe('TaskDetailView in a trashed project', () => {
 			detail: 'task in trash',
 			details: taskInTrash,
 		}))
-		const wrapper = await mountDetail(1, ['/tasks/1'])
+		const wrapper = await mountDetail(1, {visited: ['/tasks/1']})
 		const projectNotice = wrapper.findComponent(ProjectInTrashNotice).element as HTMLElement
 		projectNotice.tabIndex = -1
 		projectNotice.focus()
@@ -274,5 +328,83 @@ describe('TaskDetailView in a trashed project', () => {
 
 		expect(wrapper.findComponent(TaskInTrashNotice).props('inTrash')).toEqual(taskInTrash)
 		expect(document.activeElement).toBe(wrapper.element)
+	})
+})
+
+describe('TaskDetailView property sidebar', () => {
+	beforeEach(() => {
+		sdk.tasksRead.mockReset()
+		sdk.patchTasksRead.mockReset()
+	})
+
+	function serve(overrides: Record<string, unknown> = {}) {
+		sdk.tasksRead.mockImplementation(async ({path}: {path: {task: number}}) => ({data: serverTask(path.task, overrides)}))
+		sdk.patchTasksRead.mockImplementation(async () => ({data: serverTask(1, overrides)}))
+	}
+
+	const renderButtons = {BaseButton: {template: '<button><slot/></button>'}}
+
+	it('keeps a section the user opened visible after saving another field', async () => {
+		serve()
+		const wrapper = await mountDetail()
+		expect(wrapper.findComponent(RelatedTasks).exists()).toBe(false)
+
+		document.body.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyR', key: 'r', bubbles: true}))
+		await flushPromises()
+		expect(wrapper.findComponent(RelatedTasks).exists()).toBe(true)
+
+		wrapper.findComponent(PercentDoneSelect).vm.$emit('update:modelValue', 0.9)
+		await flushPromises()
+
+		expect(sdk.patchTasksRead).toHaveBeenCalledOnce()
+		expect(wrapper.findComponent(RelatedTasks).exists()).toBe(true)
+	})
+
+	it('saves the color once it is picked, not while it is dragged', async () => {
+		serve()
+		const wrapper = await mountDetail()
+		const picker = wrapper.findComponent(ColorPicker)
+
+		picker.vm.$emit('update:modelValue', '#000011')
+		picker.vm.$emit('update:modelValue', '#000022')
+		await flushPromises()
+		expect(sdk.patchTasksRead).not.toHaveBeenCalled()
+
+		picker.vm.$emit('change', '#000022')
+		await flushPromises()
+		expect(sdk.patchTasksRead).toHaveBeenCalledOnce()
+	})
+
+	it('shows every property row to users who can edit the task', async () => {
+		serve({due_date: '', labels: []})
+		const wrapper = await mountDetail()
+
+		expect(wrapper.find('.property-due-date').exists()).toBe(true)
+		expect(wrapper.find('.property-labels').exists()).toBe(true)
+		expect(wrapper.find('.property-due-date').classes()).not.toContain('is-set')
+	})
+
+	it('only shows rows with a value to read-only users', async () => {
+		serve({max_permission: 0, labels: []})
+		const wrapper = await mountDetail()
+
+		expect(wrapper.find('.property-due-date').classes()).toContain('is-set')
+		expect(wrapper.find('.property-percent-done').exists()).toBe(true)
+		expect(wrapper.find('.property-labels').exists()).toBe(false)
+		expect(wrapper.find('.property-priority').exists()).toBe(false)
+		expect(wrapper.find('.sidebar-toolbar').exists()).toBe(false)
+	})
+
+	it.each([
+		[{repeat_after: 0, repeat_mode: 0}, 'misc.notSet'],
+		[{repeat_after: 172800, repeat_mode: 0}, 'task.repeat.summary.days:{"count":2}'],
+		[{repeat_after: 0, repeat_mode: 1}, 'task.repeat.monthly'],
+		[{repeat_after: 604800, repeat_mode: 2}, 'task.repeat.summary.fromCurrentDate:{"interval":"task.repeat.summary.weeks:{\\"count\\":1}"}'],
+		[{repeat_after: 0, repeat_mode: 2}, 'task.repeat.fromCurrentDate'],
+	])('summarizes repeat settings %o as %s', async (repeat, summary) => {
+		serve(repeat)
+		const wrapper = await mountDetail(1, {stubs: renderButtons})
+
+		expect(wrapper.find('.property-repeat .property-value-button').text()).toBe(summary)
 	})
 })
