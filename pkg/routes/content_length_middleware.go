@@ -33,7 +33,11 @@ import (
 // response writer, so Go's HTTP server cannot pre-calculate Content-Length
 // and falls back to chunked encoding. This serializer marshals to a byte
 // slice first, sets Content-Length, then writes the bytes.
-type ContentLengthJSONSerializer struct{}
+//
+// Request bodies are still read by the embedded jsonSerializer, which rejects NUL.
+type ContentLengthJSONSerializer struct {
+	jsonSerializer
+}
 
 // Serialize marshals the target to JSON bytes, sets Content-Length, then writes
 // the response. This ensures the Content-Length header is always present.
@@ -56,9 +60,4 @@ func (s ContentLengthJSONSerializer) Serialize(c *echo.Context, target any, inde
 	c.Response().Header().Set("Content-Length", strconv.Itoa(len(data)))
 	_, err = c.Response().Write(data)
 	return err
-}
-
-// Deserialize decodes JSON from the request body into the target.
-func (s ContentLengthJSONSerializer) Deserialize(c *echo.Context, target any) error {
-	return json.NewDecoder(c.Request().Body).Decode(target)
 }
