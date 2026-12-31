@@ -174,6 +174,37 @@ func (t *TaskAttachmentDeletedEvent) Name() string {
 	return "task.attachment.deleted"
 }
 
+type TaskReferenceCreatedEvent struct {
+	Task      *Task          `json:"task"`
+	Reference *TaskReference `json:"reference"`
+	Doer      *user.User     `json:"doer"`
+}
+
+func (t *TaskReferenceCreatedEvent) Name() string {
+	return "task.reference.created"
+}
+
+// TaskReferenceUpdatedEvent fires only when an upsert changes content.
+type TaskReferenceUpdatedEvent struct {
+	Task      *Task          `json:"task"`
+	Reference *TaskReference `json:"reference"`
+	Doer      *user.User     `json:"doer"`
+}
+
+func (t *TaskReferenceUpdatedEvent) Name() string {
+	return "task.reference.updated"
+}
+
+type TaskReferenceDeletedEvent struct {
+	Task      *Task          `json:"task"`
+	Reference *TaskReference `json:"reference"`
+	Doer      *user.User     `json:"doer"`
+}
+
+func (t *TaskReferenceDeletedEvent) Name() string {
+	return "task.reference.deleted"
+}
+
 // TaskRelationCreatedEvent represents a TaskRelationCreatedEvent event
 type TaskRelationCreatedEvent struct {
 	Task     *Task         `json:"task"`
@@ -580,6 +611,18 @@ type AdminUserPasswordSetEvent struct {
 // Name defines the name for AdminUserPasswordSetEvent
 func (e *AdminUserPasswordSetEvent) Name() string {
 	return "admin.user.password.set"
+}
+
+// AdminUserSettingsUpdatedEvent represents an admin changing a user's general settings
+type AdminUserSettingsUpdatedEvent struct {
+	User          *user.User `json:"user"`
+	Doer          *user.User `json:"doer"`
+	ChangedFields []string   `json:"changed_fields"`
+}
+
+// Name defines the name for AdminUserSettingsUpdatedEvent
+func (e *AdminUserSettingsUpdatedEvent) Name() string {
+	return "admin.user.settings.updated"
 }
 
 // AdminUserPasswordResetSentEvent represents an admin triggering the

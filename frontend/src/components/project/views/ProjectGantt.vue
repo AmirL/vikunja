@@ -40,6 +40,17 @@
 					>
 						{{ $t('task.show.noDates') }}
 					</FancyCheckbox>
+					<FancyCheckbox
+						v-if="filters.projectId > 0"
+						v-model="includeSubprojects"
+						v-tooltip="includeSubprojectsFromView
+							? $t('project.views.includeSubprojectsFromView')
+							: $t('project.views.includeSubprojectsHint')"
+						:disabled="includeSubprojectsFromView"
+						is-block
+					>
+						{{ $t('project.views.includeSubprojects') }}
+					</FancyCheckbox>
 				</div>
 			</Card>
 
@@ -51,6 +62,7 @@
 				>
 					<GanttChart
 						:filters="filters"
+						:include-subprojects="includeSubprojects"
 						:tasks="tasks"
 						:is-loading="isLoading"
 						:default-task-start-date="defaultTaskStartDate"
@@ -85,13 +97,14 @@ import {useAutoRefresh} from '@/composables/useAutoRefresh'
 import {PERMISSIONS} from '@/constants/permissions'
 
 import type {DateISO} from '@/types/DateISO'
-import type {Task as ITask} from '@/client/generated'
+import type {Task as ITask, ProjectView} from '@/client/generated'
 
 const props = defineProps<{
 	isLoadingProject: boolean,
 	projectId: number,
 	route: RouteLocationNormalized
 	viewId: number
+	view: ProjectView
 }>()
 
 
@@ -111,7 +124,9 @@ const {
 	silentRefresh,
 	addTask,
 	updateTask,
-} = useGanttFilters(route, projectId, viewId)
+	includeSubprojects,
+	includeSubprojectsFromView,
+} = useGanttFilters(route, projectId, viewId, () => props.view)
 
 // Auto-refresh: silently poll for updates without visible reload
 useAutoRefresh(() => silentRefresh())

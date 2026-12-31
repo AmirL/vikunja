@@ -175,7 +175,7 @@ func CreateBotUser(s *xorm.Session, bot *User, owner *User) (*User, error) {
 		bot.Language = config.DefaultSettingsLanguage.GetString()
 	}
 	if bot.OverdueTasksRemindersTime == "" {
-		bot.OverdueTasksRemindersTime = "9:00"
+		bot.OverdueTasksRemindersTime = "09:00"
 	}
 	if bot.Timezone == "" {
 		bot.Timezone = config.GetTimeZone().String()
@@ -259,16 +259,14 @@ func checkIfUserExists(s *xorm.Session, user *User) (err error) {
 		return ErrUsernameExists{user.ID, user.Username}
 	}
 
-	// Check if the user already existst with that email
+	if !user.IsLocalUser() {
+		return nil
+	}
 	exists = true
 	userToCheck := &User{
 		Email:   user.Email,
 		Issuer:  user.Issuer,
 		Subject: user.Subject,
-	}
-
-	if user.Issuer != IssuerLocal {
-		userToCheck.Email = ""
 	}
 
 	_, err = getUser(s, userToCheck, false)
@@ -279,7 +277,7 @@ func checkIfUserExists(s *xorm.Session, user *User) (err error) {
 			return err
 		}
 	}
-	if exists && user.Issuer == IssuerLocal {
+	if exists {
 		return ErrUserEmailExists{user.ID, user.Email}
 	}
 

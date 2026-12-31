@@ -44,23 +44,30 @@ var (
 	errNoCaller     = errors.New("mcp: no caller request in context")
 )
 
+type loopbackKey struct{}
+
+// IsLoopback reports whether ctx belongs to a request dispatched by an MCP tool call.
+func IsLoopback(ctx context.Context) bool {
+	return ctx.Value(loopbackKey{}) != nil
+}
+
 func (m *Module) callTool(ctx context.Context, name string, rawArgs json.RawMessage) (any, error) {
-	t, ok := m.index[name]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", errToolNotFound, name)
-	}
 	// Read the caller before dispatching: the loopback re-enters the group middleware, which stashes its own echo context.
 	ec := humabridge.EchoContextFrom(ctx)
 	if ec == nil {
 		return nil, errNoCaller
 	}
 	token := tokenFrom(ec)
+	t, ok := m.tools().index[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s; %s", errToolNotFound, name, didYouMean(name, m.authorizedNames(token)))
+	}
 	if !m.authorized(t, token) {
 		return nil, fmt.Errorf("%w: %s", errScopeDenied, name)
 	}
 	args, err := decodeArgs(t.spec, rawArgs)
 	if err != nil {
-		return nil, fmt.Errorf("mcp: invalid arguments for %s: %w", name, err)
+		return nil, fmt.Errorf("mcp: invalid arguments for %s: %w; %s", name, err, t.acceptedArgumentsHint())
 	}
 	var fields fieldTree
 	// Without a projection, fields is a body field of the route (e.g. tasks bulk update).
@@ -135,7 +142,7 @@ func (t *tool) newRequest(ctx context.Context, ec *echo.Context, args map[string
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, t.op.Method, target, reader)
+	req, err := http.NewRequestWithContext(context.WithValue(ctx, loopbackKey{}, true), t.op.Method, target, reader)
 	if err != nil {
 		return nil, err
 	}

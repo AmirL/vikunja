@@ -1,6 +1,6 @@
 # The fork's image for the VPS. Same stages as the root Dockerfile, with xgo swapped
 # for golang:bookworm and the Go modules taken from vendor/ (build.sh vendors them).
-FROM node:24.21.0-alpine AS frontendbuilder
+FROM node:26.15.0-alpine AS frontendbuilder
 WORKDIR /build
 ENV PNPM_CACHE_FOLDER=.cache/pnpm/
 ENV PUPPETEER_SKIP_DOWNLOAD=true

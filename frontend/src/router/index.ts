@@ -17,6 +17,7 @@ import {useAuthStore} from '@/stores/auth'
 import {useBaseStore} from '@/stores/base'
 import {useConfigStore} from '@/stores/config'
 import {loadUserInfo} from '@/router/loadUserInfo'
+import {resolveTaskRef} from '@/router/resolveTaskRef'
 import {canLinkAccounts} from '@/helpers/canLinkAccounts'
 
 import Login from '@/views/user/Login.vue'
@@ -232,10 +233,17 @@ const router = createRouter({
 			component: LinkSharingAuth,
 		},
 		{
-			path: '/tasks/:id',
+			path: '/tasks/:id(\\d+)',
 			name: 'task.detail',
 			component: () => import('@/views/tasks/TaskDetailView.vue'),
 			props: route => ({ taskId: Number(route.params.id as string) }),
+		},
+		{
+			// PROJ-12, or 42-12 for project id 42 when the project has no identifier
+			path: '/tasks/:ref',
+			name: 'task.by-ref',
+			component: NotFoundComponent,
+			beforeEnter: resolveTaskRef,
 		},
 		{
 			path: '/tasks/by/upcoming',
@@ -251,7 +259,7 @@ const router = createRouter({
 		{
 			// Redirect old list routes to the respective project routes
 			// see: https://router.vuejs.org/guide/essentials/dynamic-matching.html#catch-all-404-not-found-route
-			path: '/lists:pathMatch(.*)*',
+			path: '/lists/:pathMatch(.*)*',
 			name: 'lists',
 			redirect(to) {
 				return {
@@ -511,6 +519,12 @@ const router = createRouter({
 					component: () => import('@/views/admin/UsersView.vue'),
 				},
 				{
+					path: 'users/:id(\\d+)/settings',
+					name: 'admin.userSettings',
+					component: () => import('@/views/admin/UserSettingsView.vue'),
+					props: route => ({userId: Number(route.params.id as string)}),
+				},
+				{
 					path: 'projects',
 					name: 'admin.projects',
 					component: () => import('@/views/admin/ProjectsView.vue'),
@@ -552,13 +566,13 @@ export async function getAuthForRoute(to: RouteLocation, authStore: {
 			await authStore.refreshUserInfo()
 			if (hadPending && !authStore.info?.pending_email) {
 				success({message: i18n.global.t('user.settings.updateEmailConfirmed')})
-				return {name: 'user.settings.email-update'}
+				return {name: 'user.settings.email-update', hash: ''}
 			}
 		} catch (e) {
 			// Keep the original API error code for translation.
 			error((e as {cause?: unknown})?.cause ?? e)
 		}
-		return {name: 'home'}
+		return {name: 'home', hash: ''}
 	}
 
 	if (authStore.authUser || authStore.authLinkShare) {

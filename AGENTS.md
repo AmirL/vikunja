@@ -19,7 +19,7 @@ Lint before committing: `mage lint:fix` for backend changes, `cd frontend && pnp
 
 ## Deploying this fork to the VPS
 
-The VPS (`ssh vps`) runs a locally built image: `image: vikunja-custom:main-<sha>` with `pull_policy: never` in `/root/vikunja/docker-compose.yml`. GitHub Actions are disabled on the fork, so `deploy-image.yml` never runs and GHCR holds no new image.
+The VPS (`ssh vps-root`, one Duo push per login) runs a locally built image: `image: vikunja-custom:main-<sha>` with `pull_policy: never` in `/root/vikunja/docker-compose.yml`. GitHub Actions are disabled on the fork, so `deploy-image.yml` never runs and GHCR holds no new image.
 
 Build only with `deploy/vps/build.sh [commit]` from the Mac (run it in the background, it takes about five minutes). The root `Dockerfile` pulls xgo and fills the VPS disk, and a full disk takes Postgres, Redis and MinIO down with it. `go mod download` inside `docker build` on the VPS breaks on proxy.golang.org, so the script vendors the modules on the Mac first.
 
